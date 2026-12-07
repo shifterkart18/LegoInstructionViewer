@@ -1,0 +1,38 @@
+# Allow-list: ignore everything at the top level, then re-include only source.
+# This keeps the archive, images, PDFs, databases, caches and builds out of git.
+/*
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/pytest.ini
+!/build.ps1
+!/run-dev.ps1
+!/viewer_main.py
+!/LegoInstructionsViewer.spec
+!/backend/
+!/frontend/
+
+# Never commit generated or personal files, wherever they appear.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+*.tsbuildinfo
+*.sqlite3*
+*.db
+*.log
+*.jsonl
+*.pdf
+*.epub
+*.part
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.bmp
+*.zip
+*.gz
+
+# Frontend build output and test screenshots.
+/frontend/dist/
