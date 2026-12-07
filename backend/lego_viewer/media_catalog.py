@@ -415,7 +415,7 @@ def image_fingerprint(
 def image_dhash(image: Image.Image, horizontal: bool) -> str:
     size = (9, 8) if horizontal else (8, 9)
     pixels = list(
-        image.convert("L").resize(size, Image.Resampling.LANCZOS).getdata()
+        image.convert("L").resize(size, Image.Resampling.LANCZOS).tobytes()
     )
     bits = 0
     count = 0
@@ -448,13 +448,8 @@ def image_signature(
         (size, size),
         Image.Resampling.LANCZOS,
     )
-    values = []
-    for pixel in resized.getdata():
-        if isinstance(pixel, int):
-            values.append(pixel)
-        else:
-            values.extend(pixel)
-    return bytes(values)
+    # 8-bit modes (L, RGB, RGBA) store one byte per channel, pixel by pixel.
+    return resized.tobytes()
 
 
 def signature_distance(left: bytes, right: bytes) -> float:

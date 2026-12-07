@@ -1,6 +1,8 @@
 $ErrorActionPreference = "Stop"
 $ViewerRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 
+$VenvPython = Join-Path $ViewerRoot ".venv\Scripts\python.exe"
+$Python = if (Test-Path $VenvPython) { $VenvPython } else { "python" }
 Push-Location (Join-Path $ViewerRoot "frontend")
 try {
     npm run build
@@ -14,7 +16,7 @@ finally {
 
 Push-Location $ViewerRoot
 try {
-    python -m PyInstaller --noconfirm --clean LegoInstructionsViewer.spec
+    & $Python -m PyInstaller --noconfirm --clean LegoInstructionsViewer.spec
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller failed with exit code $LASTEXITCODE."
     }

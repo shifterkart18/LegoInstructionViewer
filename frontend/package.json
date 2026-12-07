@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "test:e2e": "node tests/e2e.mjs",
-    "test:discovery": "node tests/discovery-smoke.mjs"
+    "test:discovery": "node tests/discovery-smoke.mjs",
+    "test:reader": "node tests/reader.mjs"
   },
   "dependencies": {
     "pdfjs-dist": "5.4.149",

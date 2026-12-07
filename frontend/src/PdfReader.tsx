@@ -77,6 +77,9 @@ export function PdfReader({
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
   const pdfViewerRef = useRef<PDFViewer | null>(null);
+  // Page to return to after a layout change such as entering focus mode,
+  // which otherwise lets the browser's scroll clamping move to another page.
+  const resizeAnchorPage = useRef<number | null>(null);
   const [page, setPage] = useState(1);
   const [pageDraft, setPageDraft] = useState("1");
   const [pages, setPages] = useState(0);
@@ -123,9 +126,22 @@ export function PdfReader({
     linkService.setViewer(viewer);
     pdfViewerRef.current = viewer;
 
+    // The position is captured while the reader is on screen. When the reader
+    // closes, React has already detached the container, so reading its scroll
+    // offsets during the final save would always give 0.
+    let snapshot: Omit<ReadingState, "file_revision"> | null = null;
+    const capture = () => {
+      snapshot = {
+        page_number: viewer.currentPageNumber,
+        scale_value: String(viewer.currentScaleValue || "page-fit"),
+        scroll_left: container.scrollLeft,
+        scroll_top: container.scrollTop,
+        rotation: viewer.pagesRotation,
+      };
+    };
     const save = () => {
       saveTimer = null;
-      if (!ready || !viewer.pdfDocument) {
+      if (!ready || !snapshot) {
         return;
       }
       void api(`/api/booklets/${booklet.id}/reading-state`, {
@@ -133,18 +149,12 @@ export function PdfReader({
         headers: { "Content-Type": "application/json" },
         // keepalive lets the final save finish while the reader is closing.
         keepalive: true,
-        body: JSON.stringify({
-          page_number: viewer.currentPageNumber,
-          scale_value: String(viewer.currentScaleValue || "page-fit"),
-          scroll_left: container.scrollLeft,
-          scroll_top: container.scrollTop,
-          rotation: viewer.pagesRotation,
-          file_revision: booklet.revision,
-        }),
+        body: JSON.stringify({ ...snapshot, file_revision: booklet.revision }),
       }).catch(() => undefined);
     };
     const scheduleSave = () => {
       if (!ready) return;
+      capture();
       if (saveTimer !== null) window.clearTimeout(saveTimer);
       saveTimer = window.setTimeout(save, SAVE_DELAY_MS);
     };
@@ -170,9 +180,17 @@ export function PdfReader({
       if (resizeFrame !== null) return;
       resizeFrame = requestAnimationFrame(() => {
         resizeFrame = null;
+        if (!viewer.pdfDocument) return;
+        // Re-fitting scrolls to PDF.js's last recorded location, which can lag
+        // behind a page change made just before the resize, so keep the page.
+        const anchor = resizeAnchorPage.current ?? viewer.currentPageNumber;
+        resizeAnchorPage.current = null;
         const scaleValue = String(viewer.currentScaleValue || "");
-        if (viewer.pdfDocument && FLUID_SCALES.has(scaleValue)) {
+        if (FLUID_SCALES.has(scaleValue)) {
           viewer.currentScaleValue = scaleValue;
+        }
+        if (viewer.currentPageNumber !== anchor) {
+          viewer.currentPageNumber = anchor;
         }
       });
     });
@@ -220,8 +238,18 @@ export function PdfReader({
             if (compatible && state) {
               container.scrollLeft = state.scroll_left;
               container.scrollTop = state.scroll_top;
+              // The page number wins if the saved scroll offset disagrees.
+              const savedPage = Math.min(
+                Math.max(state.page_number, 1),
+                pdfDocument.numPages,
+              );
+              if (viewer.currentPageNumber !== savedPage) {
+                viewer.currentPageNumber = savedPage;
+              }
             }
             ready = true;
+            // Record the open so this booklet counts as the set's last read.
+            scheduleSave();
             setLoading(false);
             // Take keyboard focus only if the user isn't busy elsewhere.
             const active = document.activeElement;
@@ -277,10 +305,18 @@ export function PdfReader({
       if (!viewer || pages === 0 || !Number.isFinite(value)) {
         return;
       }
-      viewer.currentPageNumber = Math.min(Math.max(Math.round(value), 1), pages);
+      const target = Math.min(Math.max(Math.round(value), 1), pages);
+      // Re-requesting the current page makes PDF.js re-scroll and can report a
+      // stale page from a pending scroll update, so leave it alone.
+      if (target !== viewer.currentPageNumber) viewer.currentPageNumber = target;
     },
     [pages],
   );
+
+  const stepPage = (delta: number) => {
+    const viewer = pdfViewerRef.current;
+    if (viewer) changePage(viewer.currentPageNumber + delta);
+  };
 
   useImperativeHandle(ref, () => ({ goToPage: changePage }), [changePage]);
 
@@ -312,6 +348,12 @@ export function PdfReader({
     setPageDraft(String(Math.min(Math.max(Math.round(value), 1), pages || 1)));
   };
 
+  const toggleFocusMode = (value: boolean) => {
+    const viewer = pdfViewerRef.current;
+    if (viewer?.pdfDocument) resizeAnchorPage.current = viewer.currentPageNumber;
+    onFocusModeChange(value);
+  };
+
   const hasPreviousBooklet = bookletIndex > 0;
   const hasNextBooklet = bookletIndex < bookletCount - 1;
 
@@ -319,7 +361,7 @@ export function PdfReader({
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === "Escape" && focusMode) {
       event.preventDefault();
-      onFocusModeChange(false);
+      toggleFocusMode(false);
       return;
     }
     if (isEditableTarget(event.target) || pages === 0) return;
@@ -327,12 +369,12 @@ export function PdfReader({
       case "ArrowRight":
       case "PageDown":
       case "n":
-        changePage(page + 1);
+        stepPage(1);
         break;
       case "ArrowLeft":
       case "PageUp":
       case "p":
-        changePage(page - 1);
+        stepPage(-1);
         break;
       case "Home":
         changePage(1);
@@ -357,7 +399,7 @@ export function PdfReader({
         rotate();
         break;
       case "f":
-        onFocusModeChange(!focusMode);
+        toggleFocusMode(!focusMode);
         break;
       case "]":
         if (hasNextBooklet) onSelectBooklet(bookletIndex + 1);
@@ -419,7 +461,11 @@ export function PdfReader({
               if (event.key === "Enter") {
                 event.preventDefault();
                 commitPageDraft();
-                containerRef.current?.focus({ preventScroll: true });
+                // Hand keyboard focus back to the pages after the navigation;
+                // moving it during the commit can cancel the page scroll.
+                requestAnimationFrame(() =>
+                  containerRef.current?.focus({ preventScroll: true }),
+                );
               } else if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
@@ -471,7 +517,7 @@ export function PdfReader({
         <button
           className="reader-focus-toggle"
           aria-pressed={focusMode}
-          onClick={() => onFocusModeChange(!focusMode)}
+          onClick={() => toggleFocusMode(!focusMode)}
           title={focusMode ? "Exit focus mode (Esc)" : "Focus mode (F)"}
         >
           {focusMode ? "Exit focus mode" : "Focus mode"}

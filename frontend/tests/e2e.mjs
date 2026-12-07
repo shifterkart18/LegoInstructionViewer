@@ -491,8 +491,9 @@ try {
     ),
     "Classic Space set 497 is not exposed as a catalog-review stub.",
   );
-  const officialGapTheme = missingThemes.find(
-    (theme) => theme.name === "Official Catalog",
+  // Newer completeness reports name this group "Official-only review".
+  const officialGapTheme = missingThemes.find((theme) =>
+    ["Official-only review", "Official Catalog"].includes(theme.name),
   );
   assert(
     officialGapTheme,

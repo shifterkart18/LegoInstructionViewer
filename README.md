@@ -12,8 +12,12 @@ an installation link instead of falling back to an obsolete browser engine.
 
 ## Development
 
+`run-dev.ps1` and `build.ps1` use `.venv` when it exists (tested with Python
+3.15), and otherwise fall back to `python` on the PATH.
+
 ```powershell
-python -m pip install -r requirements.txt
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
 Set-Location frontend
 npm install
 npm run build
@@ -34,6 +38,20 @@ user environment variable to enable that source (other sources work without it):
 ```powershell
 [Environment]::SetEnvironmentVariable("LEGO_CATALOG_API_KEY", "<key>", "User")
 ```
+
+## Tests
+
+```powershell
+$env:PYTHONPATH = "backend"; .\.venv\Scripts\python -m pytest backend\tests
+Set-Location frontend
+$env:VIEWER_BASE_URL = "http://127.0.0.1:<port>"
+npm run test:reader   # reader navigation, focus mode, booklets, bookmarks
+npm run test:e2e      # full browser suite (slow)
+```
+
+The browser tests drive a running viewer and change its state (reading
+positions, review decisions), so point them at a viewer started on a copy of
+`data`, not your everyday one.
 
 ## Reader controls
 
